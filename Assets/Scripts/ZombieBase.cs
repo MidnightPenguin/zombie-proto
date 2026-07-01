@@ -33,7 +33,7 @@ public class ZombieBase : MonoBehaviour
     [Tooltip("Float parameter that drives Idle<->Walk transitions.")]
     [SerializeField] private string speedParam = "Speed";
     [Tooltip("Let the walk animation's own (variable) forward motion move him, so his speed matches his steps instead of gliding. Requires Apply Root Motion ON.")]
-    [SerializeField] private bool useRootMotion = true;
+    [SerializeField] private bool useRootMotion = false;
 
     [Header("Sight")]
     [Tooltip("0 = blind. How far it can see.")]
@@ -137,18 +137,20 @@ public class ZombieBase : MonoBehaviour
     {
         if (!useRootMotion || animator == null) return;
 
-        // Move using the animation's delta, but steer in the agent's desired
-        // direction so he still heads toward the player / around walls.
+        // Read the animation's FORWARD movement this frame. We project the root
+        // delta onto the character's facing and only keep forward motion — this
+        // discards the big BACKWARD jump the clip produces at its loop seam
+        // (the cause of the "snaps back to start" bug) while preserving the
+        // variable per-step pace within the cycle.
         Vector3 rootDelta = animator.deltaPosition;
-        float animSpeed = rootDelta.magnitude / Mathf.Max(Time.deltaTime, 0.0001f);
+        float forward = Vector3.Dot(rootDelta, transform.forward);
+        if (forward < 0f) forward = 0f; // ignore the loop-reset backstep
 
+        // Steer in the agent's desired direction; move at the animation's pace.
         Vector3 dir = _agent.enabled ? _agent.desiredVelocity.normalized : transform.forward;
-        transform.position += dir * animSpeed * Time.deltaTime;
+        transform.position += dir * forward;
 
-        // Apply the animation's rotation too (usually negligible for a straight walk).
-        transform.rotation *= animator.deltaRotation;
-
-        // Keep the agent's internal position glued to where the animation put him.
+        // Keep the agent's internal position synced to his real position.
         if (_agent.enabled) _agent.nextPosition = transform.position;
     }
 

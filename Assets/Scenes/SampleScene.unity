@@ -425,7 +425,7 @@ MonoBehaviour:
   turnSpeed: 120
   animator: {fileID: 0}
   speedParam: Speed
-  useRootMotion: 1
+  useRootMotion: 0
   sightRange: 3
   sightAngle: 120
   sightBlockers:
