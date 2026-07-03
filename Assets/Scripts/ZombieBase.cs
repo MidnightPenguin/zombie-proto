@@ -20,7 +20,7 @@ using UnityEngine.AI; // NavMeshAgent
 [RequireComponent(typeof(RagdollController))]
 public class ZombieBase : MonoBehaviour
 {
-    private enum State { Idle, Chase, Attack, Dead }
+    private enum State { Idle, Chase, Attack, Downed, Dead }
 
     [Header("Movement")]
     [SerializeField] private float moveSpeed = 1.0f;
@@ -32,8 +32,10 @@ public class ZombieBase : MonoBehaviour
     [SerializeField] private Animator animator;
     [Tooltip("Float parameter that drives Idle<->Walk transitions.")]
     [SerializeField] private string speedParam = "Speed";
+    [Tooltip("Bool parameter set true when the zombie is downed (crawling).")]
+    [SerializeField] private string downedParam = "Downed";
     [Tooltip("Let the walk animation's own (variable) forward motion move him, so his speed matches his steps instead of gliding. Requires Apply Root Motion ON.")]
-    [SerializeField] private bool useRootMotion = false;
+    [SerializeField] private bool useRootMotion = true;
 
     [Header("Sight")]
     [Tooltip("0 = blind. How far it can see.")]
@@ -53,6 +55,16 @@ public class ZombieBase : MonoBehaviour
     [SerializeField] private float attackDamage = 12f;
     [SerializeField] private float attackInterval = 1.2f;
 
+    [Header("Downed / crawl")]
+    [Tooltip("Crawl speed once a leg is destroyed.")]
+    [SerializeField] private float crawlSpeed = 0.6f;
+    [Tooltip("Attack range while crawling (usually shorter — he's on the floor).")]
+    [SerializeField] private float crawlAttackRange = 1.3f;
+
+    [Header("Damage model")]
+    [Tooltip("Torso (non-head) hits needed to kill.")]
+    [SerializeField] private int torsoHitsToKill = 4;
+
     [Header("Chase memory")]
     [Tooltip("Keeps chasing this long after losing the player, heading to last known spot.")]
     [SerializeField] private float loseInterestTime = 5f;
@@ -64,6 +76,8 @@ public class ZombieBase : MonoBehaviour
     private NoiseEmitter _playerNoise;
     private PlayerHealth _playerHealth;
 
+    private int _torsoHits;
+    private int _legsLost;
     private Vector3 _lastKnownPos;
     private float _lostSightAt = -999f;
     private float _lastAttackAt = -999f;
@@ -115,6 +129,9 @@ public class ZombieBase : MonoBehaviour
                 break;
             case State.Attack:
                 Attack();
+                break;
+            case State.Downed:
+                Crawl(perceives);
                 break;
         }
     }
@@ -184,6 +201,19 @@ public class ZombieBase : MonoBehaviour
 
     // ---- Behaviour ----
 
+    /// <summary>Reveal the player and enter pursuit (or keep crawling toward
+    /// them if already downed). Called when the zombie is hit.</summary>
+    private void Alert()
+    {
+        if (_player == null || _state == State.Dead) return;
+        _lastKnownPos = _player.position;
+        _lostSightAt = Time.time;
+        if (_state == State.Idle)
+            _state = State.Chase;
+        // If Downed, he stays Downed but now has a fresh destination via _lastKnownPos.
+    }
+
+
     private void Chase(bool perceives)
     {
         float dist = Vector3.Distance(transform.position, _player.position);
@@ -201,6 +231,20 @@ public class ZombieBase : MonoBehaviour
             _state = State.Idle;
     }
 
+    private void Crawl(bool perceives)
+    {
+        float dist = Vector3.Distance(transform.position, _player.position);
+
+        if (dist <= crawlAttackRange)
+        {
+            // Attack from the floor (reuse the normal attack cadence/damage).
+            AttackTarget();
+            return;
+        }
+
+        _agent.SetDestination(perceives ? _player.position : _lastKnownPos);
+    }
+
     private void Attack()
     {
         float dist = Vector3.Distance(transform.position, _player.position);
@@ -209,7 +253,12 @@ public class ZombieBase : MonoBehaviour
             _state = State.Chase;
             return;
         }
+        AttackTarget();
+    }
 
+    // Shared attack: face the player and deal damage on the interval.
+    private void AttackTarget()
+    {
         Vector3 look = _player.position - transform.position;
         look.y = 0f;
         if (look.sqrMagnitude > 0.001f)
@@ -220,6 +269,121 @@ public class ZombieBase : MonoBehaviour
             _lastAttackAt = Time.time;
             if (_playerHealth != null) _playerHealth.TakeDamage(attackDamage);
         }
+    }
+
+    // ---- Taking hits ----
+
+    /// <summary>
+    /// Route a hit by which bone it landed on.
+    ///   Head/Neck -> death.
+    ///   Arm       -> that arm goes limp (dangles), zombie keeps coming.
+    ///   Leg       -> that leg goes limp (collapses); loses ability to stand
+    ///                cleanly. (Crawl locomotion comes in the next tier.)
+    ///   Torso     -> chip damage toward death.
+    /// Mixamo bone names: Head, Neck, LeftArm/ForeArm/Hand, LeftUpLeg/Leg/Foot,
+    /// Hips/Spine/Spine1/Spine2/Chest.
+    /// </summary>
+    public void ReceiveHit(Collider hitCollider, Vector3 force, Vector3 hitPoint)
+    {
+        if (_state == State.Dead)
+        {
+            _ragdoll.Activate(force, hitPoint); // already down — shove the corpse
+            return;
+        }
+
+        // Getting hit is the loudest "I'm here" signal there is: alert him to the
+        // player's position and force pursuit, even if he never saw/heard you.
+        Alert();
+
+        string bone = hitCollider.name.ToLower();
+
+        // Head shot: instant kill.
+        if (bone.Contains("head") || bone.Contains("neck"))
+        {
+            Die(force, hitPoint);
+            return;
+        }
+
+        // Arm: go limp from the upper-arm bone down.
+        if (bone.Contains("arm") || bone.Contains("hand"))
+        {
+            Transform armRoot = FindBoneUp(hitCollider.transform, "arm", "fore", "shoulder");
+            if (IsSafeLimbRoot(armRoot))
+                _ragdoll.SetLimbLimp(armRoot, force, hitPoint);
+            return;
+        }
+
+        // Leg: go limp from the thigh (UpLeg) down. "upleg" contains "leg", so
+        // find the thigh explicitly as the chain root so the WHOLE leg limps.
+        if (bone.Contains("leg") || bone.Contains("foot"))
+        {
+            Transform legRoot = FindBoneUp(hitCollider.transform, "upleg", null, null);
+            if (IsSafeLimbRoot(legRoot))
+                LoseLeg(legRoot, force, hitPoint);
+            return;
+        }
+
+        // Torso (hips/spine/chest): pure chip damage. NEVER limp a torso bone —
+        // everything is parented below the spine/hips, so limping one cascades
+        // the whole body into physics (instant "death" + solver explosions).
+        _torsoHits++;
+        if (_torsoHits >= torsoHitsToKill)
+            Die(force, hitPoint);
+        // else: just a hit registered; add a flinch effect later if desired.
+    }
+
+    private void LoseLeg(Transform legRoot, Vector3 force, Vector3 hitPoint)
+    {
+        _legsLost++;
+
+        // A zombie doesn't hop on one leg — the first destroyed leg drops him.
+        // Option A: he collapses to an animation-driven crawl (no physics-limp
+        // legs fighting the crawl anim). A quick knock reads as the collapse.
+        if (_state != State.Downed && _state != State.Dead)
+            GoDowned(force, hitPoint);
+    }
+
+    private void GoDowned(Vector3 force, Vector3 hitPoint)
+    {
+        _state = State.Downed;
+        _agent.speed = crawlSpeed;
+
+        // Hand the whole body back to animation (the crawl anim drives it),
+        // clearing any limp limbs so they don't fight the crawl.
+        _ragdoll.SetAnimatedMode();
+
+        if (animator != null && !string.IsNullOrEmpty(downedParam))
+            animator.SetBool(downedParam, true);
+    }
+
+    // A limb root must be an actual arm/leg bone, never a torso/root bone —
+    // limping a torso bone would cascade the whole body into physics.
+    private bool IsSafeLimbRoot(Transform t)
+    {
+        if (t == null) return false;
+        string n = t.name.ToLower();
+        if (n.Contains("spine") || n.Contains("hips") || n.Contains("chest")
+            || n.Contains("neck") || n.Contains("head"))
+            return false;
+        return n.Contains("arm") || n.Contains("leg");
+    }
+
+    // Walk up from the hit bone to the first ancestor whose name contains
+    // 'want' but not the excluded substrings. Returns that transform, or the
+    // hit bone itself if none matches.
+    private Transform FindBoneUp(Transform hitBone, string want, string not1, string not2)
+    {
+        Transform t = hitBone;
+        while (t != null)
+        {
+            string n = t.name.ToLower();
+            bool ok = n.Contains(want)
+                      && (not1 == null || !n.Contains(not1))
+                      && (not2 == null || !n.Contains(not2));
+            if (ok) return t;
+            t = t.parent;
+        }
+        return hitBone;
     }
 
     // ---- Death ----
