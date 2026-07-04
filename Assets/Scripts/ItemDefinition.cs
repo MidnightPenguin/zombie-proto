@@ -12,7 +12,7 @@ using UnityEngine;
 /// Grid footprint is width x height in cells (a 2x1 pistol, a 1x1 battery, a
 /// 3x2 rifle). Rotation in the grid swaps width/height (handled by the grid).
 /// </summary>
-[CreateAssetMenu(fileName = "Item", menuName = "Inventory/Item Definition")]
+[CreateAssetMenu(fileName = "Item", menuName = "Item/Item")]
 public class ItemDefinition : ScriptableObject
 {
     [Header("Identity")]
@@ -44,4 +44,8 @@ public class ItemDefinition : ScriptableObject
 
     public bool IsStackable => maxStack > 1;
     public bool IsUsable => capabilities != null && capabilities.Count > 0;
+
+    /// <summary>Can this be held in-hand (weapon/tool)? Auto-equipped on pickup
+    /// when hands are empty. Currently true for weapons; tools extend this later.</summary>
+    public virtual bool IsHoldable => false;
 }

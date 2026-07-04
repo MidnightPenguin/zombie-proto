@@ -18,7 +18,7 @@ MonoBehaviour:
   width: 1
   height: 1
   maxStack: 1
-  maxUses: 0
-  consumedOnUse: 0
+  maxUses: 1
+  consumedOnUse: 1
   capabilities: []
-  worldPrefab: {fileID: 0}
+  worldPrefab: {fileID: 4046080649256640164, guid: 232e1ffd57eb27e4cad1a8685fa80f1c, type: 3}

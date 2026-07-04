@@ -31,7 +31,14 @@ public class PlayerHealth : MonoBehaviour
     {
         // Allow restart once dead.
         if (IsDead && Input.GetKeyDown(restartKey))
-            SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
+            SceneManager.LoadScene(SceneManager.GetActiveScene().name);
+    }
+
+    public void Heal(float amount)
+    {
+        if (IsDead) return;
+        Current = Mathf.Min(maxHealth, Current + amount);
+        Debug.Log($"Healed {amount}. Health: {Current}");
     }
 
     public void TakeDamage(float amount)

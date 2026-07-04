@@ -1,0 +1,13 @@
+<ui:UXML xmlns:ui="UnityEngine.UIElements" editor-extension-mode="False">
+    <Style src="project://database/Assets/Scripts/Inventory/UI/InventoryPanel.uss?fileID=7433441132597879392&amp;guid=7e75759f2ac0428409b8a3c29d9dbb89&amp;type=3#InventoryPanel"/>
+    <ui:VisualElement name="root" class="inv-root" style="display: none;">
+        <ui:VisualElement name="panel" class="inv-panel">
+            <ui:Label text="BACKPACK" class="inv-title"/>
+            <ui:VisualElement name="gridArea" class="grid-area">
+                <ui:VisualElement name="cells" class="grid-cells"/>
+                <ui:VisualElement name="items" class="grid-items"/>
+            </ui:VisualElement>
+            <ui:Label name="hint" text="Tab to close" class="inv-hint"/>
+        </ui:VisualElement>
+    </ui:VisualElement>
+</ui:UXML>

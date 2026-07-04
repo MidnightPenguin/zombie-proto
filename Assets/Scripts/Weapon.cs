@@ -1,50 +1,64 @@
 using UnityEngine;
 
 /// <summary>
-/// Base class for all weapons. Owns the two input INTENTS — primary and
-/// secondary — in one place, and exposes down/held/up hooks for each. Children
-/// override only the intents they use:
-///   Gun   → primary = fire, secondary = aim down sights
-///   Melee → primary = swing, secondary = charge heavy swing (later)
+/// Abstract base for all weapons (the thin, stable inheritance spine).
+/// A Weapon is a component on a SPAWNED weapon prefab (model B): when you equip
+/// a weapon item, its prefab is instantiated into the player's hand socket and
+/// this behaviour drives it. Subclasses (RangedWeapon, MeleeWeapon) define what
+/// primary/secondary actually DO.
 ///
-/// The WeaponSwitcher enables only the active weapon, so only one weapon's
-/// input is ever read — which is why weapons can safely share the same keys.
-///
-/// A weapon lives on the Player; its visible model is a separate object the
-/// switcher shows/hides.
+/// The base owns: the data reference, cooldown timing, the owner (player), and
+/// the equip/unequip lifecycle. It knows nothing about firing or swinging.
 /// </summary>
 public abstract class Weapon : MonoBehaviour
 {
-    [Header("Input")]
-    [SerializeField] protected KeyCode primaryKey = KeyCode.Mouse0;
-    [SerializeField] protected KeyCode secondaryKey = KeyCode.Mouse1;
+    protected WeaponItem Data { get; private set; }
+    protected GameObject Owner { get; private set; }   // the player
+    protected Camera OwnerCamera { get; private set; }
 
-    // Base pumps input each frame, then lets the weapon do per-frame work.
-    protected virtual void Update()
+    private float _lastUseAt = -999f;
+
+    /// <summary>Called right after the prefab is spawned into the hand.</summary>
+    public virtual void Initialize(WeaponItem data, GameObject owner, Camera ownerCamera)
     {
-        if (Input.GetKeyDown(primaryKey)) OnPrimaryDown();
-        if (Input.GetKey(primaryKey))     OnPrimaryHeld();
-        if (Input.GetKeyUp(primaryKey))   OnPrimaryUp();
-
-        if (Input.GetKeyDown(secondaryKey)) OnSecondaryDown();
-        if (Input.GetKey(secondaryKey))     OnSecondaryHeld();
-        if (Input.GetKeyUp(secondaryKey))   OnSecondaryUp();
-
-        WeaponUpdate();
+        Data = data;
+        Owner = owner;
+        OwnerCamera = ownerCamera;
+        OnEquip();
     }
 
-    /// <summary>Per-frame work for the weapon (smoothing, timers). Optional.</summary>
-    protected virtual void WeaponUpdate() { }
+    /// <summary>Called when this weapon becomes the held weapon.</summary>
+    public virtual void OnEquip() { }
 
-    // Intent hooks — override the ones you need, ignore the rest.
-    protected virtual void OnPrimaryDown() { }
+    /// <summary>Called just before this weapon is unequipped/destroyed.</summary>
+    public virtual void OnUnequip() { }
+
+    // Input entry points, routed by the held-item system.
+    public void PrimaryDown()
+    {
+        if (Time.time - _lastUseAt < Data.useCooldown) return;
+        _lastUseAt = Time.time;
+        OnPrimary();
+    }
+
+    public void PrimaryHeld() => OnPrimaryHeld();
+    public void PrimaryUp() => OnPrimaryUp();
+    public void SecondaryDown() => OnSecondaryDown();
+    public void SecondaryHeld() => OnSecondaryHeld();
+    public void SecondaryUp() => OnSecondaryUp();
+
+    // Subclasses override the ones they use.
+    protected virtual void OnPrimary() { }
     protected virtual void OnPrimaryHeld() { }
     protected virtual void OnPrimaryUp() { }
     protected virtual void OnSecondaryDown() { }
     protected virtual void OnSecondaryHeld() { }
     protected virtual void OnSecondaryUp() { }
 
-    /// <summary>Called by the switcher when this becomes / stops being the active weapon.</summary>
-    public virtual void OnEquip() { }
-    public virtual void OnHolster() { }
+    /// <summary>Emit the weapon's use-noise so zombies can hear it.</summary>
+    protected void EmitNoise()
+    {
+        // Hook for a one-shot noise pulse. For now weapons that are loud can
+        // read Data.useNoise; wiring to the zombie hearing goes here later.
+    }
 }
